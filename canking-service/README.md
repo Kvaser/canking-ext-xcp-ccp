@@ -23,7 +23,8 @@ It implements the `data-processor` world of [canking-data-processor@1.2.0.wit](w
   A correction lasts until the config changes.
 - **Responses are matched by order** Calibration therefore only runs with `start_daq`, a reported PID range that reaches the reserved identifiers (`0xFC` and up for XCP, `0xFF` for CCP) is
   rejected, lists left sharing PIDs are reported, and a sequence that ends with unanswered commands is logged at stop with a warning that the run's calibration may be misattributed.
-- **Every decoded frame carries the latest value of every signal**, not only those in its own ODT (`replay_cached_signals` in [lib.rs](src/lib.rs)).
+- **Signals are multiplexed on the PID byte.** Each DAQ signal is declared under the `PID` multiplexor with its list's PID ([definitions.rs](src/definitions.rs)).
+  A decoded frame carries only its own ODT's signals plus `PID`, and CanKing treats each PID as its own variant of the frame.
 
 ## Layout
 

@@ -61,9 +61,7 @@ Real ECUs and their A2Ls stay out of the repository.
 | `45-live-pid-remap` | `ccp-sample` only: answers GET_DAQ_SIZE with first PID `0x12` and checks the decoder re-keys the list | `decoder re-keyed daq list <n> from 0x<old> to 0x12` |
 | `90-live-physical` | `live-physical` only: runs the decoder against a real ECU (below) | every step passes or explains its skip |
 
-Decoded values arrive as `signalValues[].qualifiedName` = `daq_decoder.DAQ.<signal>`. The decoder attaches its whole
-cached snapshot to every frame, so a frame also reports other ODTs' signals with their last values; the asserts allow
-for that, and `decode-log.mjs` checks those values are stale rather than invented.
+Decoded values arrive as `signalValues[].qualifiedName` = `daq_decoder.DAQ.<signal>`. The signals are multiplexed on the PID byte and a frame only reports its own ODT's signals plus `PID`.
 
 Recorded logs replay at a fixed rate (`REPLAY_MS`) in `40-live`, since a capture rarely fits in `SETTLE_S`, and only
 their Rx frames are injected.
