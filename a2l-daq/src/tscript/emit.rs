@@ -3,7 +3,7 @@
 use super::inline_signals;
 use super::trigger::{TriggerSignal, condition_expression, latch_block, latch_variables};
 use super::{DaqInit, MessageRef, SignalHook, TScriptConfig, comment_text};
-use protocol_core::protocol::BytePattern;
+use protocol_core::protocol::{BytePattern, CommandCounter};
 use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
 
@@ -151,10 +151,13 @@ fn variables_block(config: &TScriptConfig) -> String {
     }
     let _ = writeln!(out, "    int logging = 0;");
     let _ = writeln!(out, "    int daq_ended = 0;");
-    if config.daq_init.is_some() {
+    if let Some(init) = &config.daq_init {
         let _ = writeln!(out, "    int count = 0;");
         // -1 while a restart is pending: responses then belong to no command
         let _ = writeln!(out, "    int init_state = 0;");
+        if init.protocol.command_counter().is_some() {
+            let _ = writeln!(out, "    int pending_ctr = 0;");
+        }
         let _ = writeln!(out, "    Timer daqTimeout;");
         let _ = writeln!(out, "    Timer initRestart;");
         if config.daq_watchdog_ms.is_some() {
@@ -287,6 +290,13 @@ fn daq_functions_block(config: &TScriptConfig, init: &DaqInit) -> String {
             cmd.bytes.len(),
             byte_literals(&cmd.bytes)
         );
+        if let Some(counter) = init.protocol.command_counter() {
+            let _ = writeln!(
+                out,
+                "            pending_ctr = 0x{:02X};",
+                cmd.bytes[counter.in_command]
+            );
+        }
         out.push_str("            send(id, data);\n");
         out.push_str("        }\n");
         out.push_str("        break;\n");
@@ -404,8 +414,13 @@ fn fatal_error_lines(indent: &str, protocol_name: &str, error_code_byte: usize) 
     out
 }
 
-/// Ignore a response that belongs to no command: one to the stop sequence, or one after the init is done.
-const NO_PENDING_COMMAND: &str = "if (init_state < 0 || init_state >= INIT_STATES) { return; }";
+/// Ignore a response that belongs to no command.
+fn no_pending_command(counter: Option<CommandCounter>) -> String {
+    let late = counter
+        .map(|c| format!(" || this.data[{}] != pending_ctr", c.in_response))
+        .unwrap_or_default();
+    format!("if (init_state < 0 || init_state >= INIT_STATES{late}) {{ return; }}")
+}
 
 /// One `on CanMessage(Fd)<*>` block
 fn signal_hook_block(config: &TScriptConfig, hook: &SignalHook) -> String {
@@ -429,12 +444,13 @@ fn signal_hook_block(config: &TScriptConfig, hook: &SignalHook) -> String {
         let format = init.protocol.response_format();
         let name = init.protocol.name();
         let has_optional = init.commands.iter().any(|c| c.optional);
+        let guard = no_pending_command(init.protocol.command_counter());
 
         let _ = writeln!(out, "    if ({}) {{", frame_condition(format.positive));
-        let _ = writeln!(out, "        {NO_PENDING_COMMAND}");
+        let _ = writeln!(out, "        {guard}");
         out.push_str(&advance_state_lines("        ", name, watchdog));
         let _ = writeln!(out, "    }} else if ({}) {{", frame_condition(format.error));
-        let _ = writeln!(out, "        {NO_PENDING_COMMAND}");
+        let _ = writeln!(out, "        {guard}");
         if has_optional {
             out.push_str("        if (isOptionalState(init_state)) {\n");
             let _ = writeln!(
@@ -805,6 +821,29 @@ mod tests {
             !ccp.contains("0xFE"),
             "no XCP frame bytes in a CCP script:\n{ccp}"
         );
+    }
+
+    #[test]
+    fn ccp_responses_must_echo_the_pending_command_counter() {
+        let ccp = generate_tscript(&init_config(
+            Protocol::Ccp,
+            vec![
+                cmd(vec![0x01, 0x00, 0x00, 0x01], "CONNECT"),
+                cmd(vec![0x1B, 0x01, 0x02, 0x01], "GET_CCP_VERSION"),
+            ],
+            vec![stop_cmd(vec![0x07, 0x02, 0x01], "DISCONNECT")],
+        ));
+        assert!(ccp.contains("    int pending_ctr = 0;"), "got:\n{ccp}");
+        assert!(ccp.contains("            pending_ctr = 0x01;\n            send(id, data);"));
+        let guard = "if (init_state < 0 || init_state >= INIT_STATES || this.data[2] != pending_ctr) { return; }";
+        assert_eq!(ccp.matches(guard).count(), 2, "both branches, got:\n{ccp}");
+
+        let xcp = generate_tscript(&init_config(
+            Protocol::Xcp,
+            vec![cmd(vec![0xFF, 0x00], "CONNECT")],
+            vec![stop_cmd(vec![0xFE], "DISCONNECT")],
+        ));
+        assert!(!xcp.contains("pending_ctr"), "XCP has no counter:\n{xcp}");
     }
 
     #[test]

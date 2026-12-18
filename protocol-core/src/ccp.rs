@@ -21,8 +21,8 @@
 //! Rules that shape the bytes:
 //!
 //! - The station address (`CONNECT`/`DISCONNECT`) is always little-endian. The `WRITE_DAQ` address, the `GET_DAQ_SIZE` DTO id and the `START_STOP` prescaler follow the slave's byte order.
-//! - CCP doesn't require the slave to advance its element pointer, so every element gets its own `SET_DAQ_PTR`. With
-//!   `BYTES_ONLY`, a multi-byte signal is written as consecutive 1-byte elements.
+//! - CCP doesn't require the slave to advance its element pointer, every element gets its own `SET_DAQ_PTR`.
+//! - Elements are 1, 2 or 4 bytes, and only 1 with `BYTES_ONLY`. An entry of another size, such as merged neighbours, is written as several aligned elements.
 //! - `GET_DAQ_SIZE` clears the list and reports its first PID, which the runtime uses to correct the configured one.
 //! - `WRITE_DAQ`'s `ext` byte is the signal's `ECU_ADDRESS_EXTENSION`.
 //! - `GET_SEED`/`UNLOCK` are optional because not every slave implements them. `UNLOCK` sends an all-zero key.
@@ -193,40 +193,55 @@ fn phase_write_entries(seq: &mut Seq, ctx: &Ctx, daq_lists: &[DaqList]) {
             let mut element: u8 = 0;
 
             for entry in &odt.entries {
-                let addr = entry.ecu_address as u32;
                 let ext = crate::layout::address_extension(&ctx.signals, entry);
-                // A `BYTES_ONLY` slave rejects multi-byte elements so each signal is registered as consecutive 1-byte elements.
-                let (chunk, count) = if ctx.bytes_only {
-                    (1u16, entry.size)
-                } else {
-                    (entry.size, 1u16)
-                };
+                let parts = elements(entry.ecu_address as u32, entry.size, ctx.bytes_only);
 
-                for i in 0..count as u32 {
-                    let byte_addr = addr.wrapping_add(i * chunk as u32);
+                for (i, &(addr, size)) in parts.iter().enumerate() {
                     seq.push(
                         Phase::WriteEntries,
                         SET_DAQ_PTR,
                         &[list, odt_no, element],
                         format!("SET_DAQ_PTR  daq={list} odt={odt_no} element={element}"),
                     );
-                    let a = dword(byte_addr, ctx.big_endian);
-                    let what = if ctx.bytes_only {
-                        format!("byte {}/{}", i + 1, entry.size)
+                    let a = dword(addr, ctx.big_endian);
+                    let what = if parts.len() == 1 {
+                        format!("size={size}")
                     } else {
-                        format!("size={}", entry.size)
+                        format!("part {}/{} size={size}", i + 1, parts.len())
                     };
                     seq.push(
                         Phase::WriteEntries,
                         WRITE_DAQ,
-                        &[chunk as u8, ext, a[0], a[1], a[2], a[3]],
-                        format!("WRITE_DAQ  {} {what} addr=0x{byte_addr:08X}", entry.name()),
+                        &[size, ext, a[0], a[1], a[2], a[3]],
+                        format!("WRITE_DAQ  {} {what} addr=0x{addr:08X}", entry.name()),
                     );
                     element += 1;
                 }
             }
         }
     }
+}
+
+/// Splits an entry into `(address, size)` elements. CCP allows 1, 2 and 4 bytes, a `BYTES_ONLY` slave only 1.
+///
+/// Each element takes the largest allowed size that fits and is aligned to it. Merged neighbours split where the signals meet.
+fn elements(addr: u32, size: u16, bytes_only: bool) -> Vec<(u32, u8)> {
+    let mut parts = Vec::new();
+    let (mut at, mut left) = (addr, u32::from(size));
+    while left > 0 {
+        let size = if bytes_only {
+            1
+        } else {
+            [4, 2, 1]
+                .into_iter()
+                .find(|&s| s <= left && at % s == 0)
+                .unwrap_or(1)
+        };
+        parts.push((at, size as u8));
+        at = at.wrapping_add(size);
+        left -= size;
+    }
+    parts
 }
 
 /// `START_STOP` in prepare mode per list: bind it to its raster (event channel), declare its last ODT number and the transmission prescaler.
@@ -397,6 +412,18 @@ mod tests {
         }
         assert_eq!(&writes[4].bytes[4..8], &0x2000u32.to_be_bytes());
         assert_eq!(&writes[5].bytes[4..8], &0x2001u32.to_be_bytes());
+    }
+
+    #[test]
+    fn elements_are_1_2_or_4_bytes_and_aligned() {
+        assert_eq!(elements(0x1001, 3, false), vec![(0x1001, 1), (0x1002, 2)]);
+        assert_eq!(
+            elements(0x2000, 7, false),
+            vec![(0x2000, 4), (0x2004, 2), (0x2006, 1)]
+        );
+        assert_eq!(elements(0x3002, 4, false), vec![(0x3002, 2), (0x3004, 2)]);
+        assert_eq!(elements(0x4000, 4, false), vec![(0x4000, 4)]);
+        assert_eq!(elements(0x4000, 2, true), vec![(0x4000, 1), (0x4001, 1)]);
     }
 
     #[test]

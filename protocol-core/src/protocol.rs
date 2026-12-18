@@ -76,10 +76,12 @@ impl Protocol {
     }
 
     /// The highest PID a slave may assign to a DAQ ODT.
+    ///
+    /// CCP reserves `0xFE` for event messages and `0xFF` for command return messages.
     pub fn max_daq_pid(self) -> u8 {
         match self {
             Protocol::Xcp => 0xFB,
-            Protocol::Ccp => 0xFE,
+            Protocol::Ccp => 0xFD,
         }
     }
 
