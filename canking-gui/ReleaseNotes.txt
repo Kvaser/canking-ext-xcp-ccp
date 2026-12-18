@@ -1,3 +1,20 @@
+Kvaser CanKing 7 DAQ Configurator extension 1.1.1
+===============================================================================
+
+Requires Kvaser CanKing 7.6 or later.
+
+Security Fixes
+-------------------------------------------------------------------------------
+
+- t-script: text from the A2L file, such as an event or signal name, could end the comment it was written into. This text is now escaped.
+- DBC: text from the A2L file, such as a COMPU_VTAB value text, could end the quoted string it was written into. This text is now escaped.
+
+Bug Fixes
+-------------------------------------------------------------------------------
+
+- t-script: a late CCP reply to an earlier command could advance the DAQ setup. A reply now has to echo the counter of the command it answers.
+- CCP without BYTES_ONLY: signals merged into one ODT entry could be written as a single WRITE_DAQ element of 3, 5, 6 or 7 bytes. They are now written as several aligned 1, 2 or 4-byte elements.
+
 Kvaser CanKing 7 DAQ Configurator extension 1.1.0
 ===============================================================================
 
