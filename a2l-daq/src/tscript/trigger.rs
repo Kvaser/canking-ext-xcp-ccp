@@ -162,7 +162,8 @@ pub(super) fn latch_variables(signals: &[TriggerSignal]) -> String {
         let _ = writeln!(
             out,
             "    float val_{} = 0;  /* last {} */",
-            s.ident, s.source_name
+            s.ident,
+            super::comment_text(&s.source_name)
         );
         let _ = writeln!(out, "    int got_{} = 0;", s.ident);
     }

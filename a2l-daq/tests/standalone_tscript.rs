@@ -8,6 +8,7 @@ use a2l_daq::{
 
 const SCC: &str = r"C:\Program Files (x86)\Kvaser\Canlib\Bin\scc.exe";
 const SAMPLE_CCP: &str = "data/CCP/SampleECU.a2l";
+const SAMPLE_XCP: &str = "data/XCP/SampleECU.a2l";
 
 /// The text of a bundled A2L.
 fn read_a2l(path: &str) -> String {
@@ -28,9 +29,9 @@ fn load(text: &str, groups: &[&[String]]) -> (A2lProject, Protocol, CoreOutput) 
     (project, protocol, core)
 }
 
-fn build_script(triggers: &[(&str, &str, &str)]) -> String {
+fn build_script(text: &str, triggers: &[(&str, &str, &str)]) -> String {
     let signal_names: Vec<String> = triggers.iter().map(|(s, _, _)| s.to_string()).collect();
-    let (project, protocol, core) = load(&read_a2l(SAMPLE_CCP), &[&signal_names]);
+    let (project, protocol, core) = load(text, &[&signal_names]);
 
     let can_id = a2l_daq::layout::daq_can_id(&project, protocol).expect("DAQ CAN id");
     let decoders = decoders_for(&project, &core.daq_lists, &signal_names, can_id)
@@ -123,11 +124,14 @@ fn assert_compiles(source: &str, stem: &str, dbc: Option<&str>) {
 
 #[test]
 fn standalone_script_from_a_real_a2l_compiles_without_a_database() {
-    let source = build_script(&[
-        ("Raw_Throttle1", ">", "2000"),
-        ("v_10", "<", "11.5"),
-        ("Pedal1", ">=", "0.5"),
-    ]);
+    let source = build_script(
+        &read_a2l(SAMPLE_CCP),
+        &[
+            ("Raw_Throttle1", ">", "2000"),
+            ("v_10", "<", "11.5"),
+            ("Pedal1", ">=", "0.5"),
+        ],
+    );
 
     assert!(source.contains("on CanMessage<*> (0x"), "got:\n{source}");
     for signal in ["Raw_Throttle1", "v_10", "Pedal1"] {
@@ -251,6 +255,65 @@ fn every_decodable_signal_in_a_real_a2l_produces_compilable_source() {
     );
 
     assert_compiles(&source, "allsigs", None);
+}
+
+/// `source` without its `/* */` comments: the code scc compiles.
+fn code_only(source: &str) -> String {
+    let mut code = String::new();
+    let mut rest = source;
+    while let Some(start) = rest.find("/*") {
+        code.push_str(&rest[..start]);
+        code.push(' ');
+        rest = rest[start + 2..]
+            .split_once("*/")
+            .map_or("", |(_, after)| after);
+    }
+    code + rest
+}
+
+/// A2L names, units and event names are text only: one that closes a comment must not add code to the script.
+#[test]
+fn a2l_text_cannot_inject_t_script_code() {
+    let evil = "Evil*/on/**/start{canWrite(m);}/*";
+    // CCP: a measurement name (in the CCP command labels, latch and decoder comments) and a unit.
+    let ccp = r#"
+/begin MOD_COMMON ""
+  BYTE_ORDER MSB_FIRST
+/end MOD_COMMON
+/begin IF_DATA ASAP1B_CCP
+  /begin RASTER
+    "Bulk" "Bulk" 0x1 0x1 0x1
+  /end RASTER
+  /begin TP_BLOB
+    0x0201 0x0206 0x00000300 0x00000301 0x0001 0x0001
+    BAUDRATE 500000
+    DAQ_MODE BURST
+    BYTES_ONLY
+  /end TP_BLOB
+/end IF_DATA
+/begin MEASUREMENT Evil*/on/**/start{canWrite(m);}/* "" UWORD Evil_CM 0 0 0 65535 ECU_ADDRESS 0x20000000 /end MEASUREMENT
+/begin COMPU_METHOD Evil_CM "" RAT_FUNC "%5.0" "*/ on start { canWrite(m); } /*" COEFFS 0 1 0 0 0 1 /end COMPU_METHOD
+"#;
+    // XCP: an EVENT name, in the header's traceability lines.
+    let xcp = read_a2l(SAMPLE_XCP).replace(
+        "\"10ms_Cyclic\"",
+        "\"10ms */ on start { canWrite(m); } /*\"",
+    );
+
+    for (stem, text, signal) in [("injccp", ccp, evil), ("injxcp", &xcp, "VehicleSpeed_kmh")] {
+        let source = build_script(text, &[(signal, ">", "0")]);
+        assert!(
+            source.contains("* /"),
+            "the A2L text is in the script:\n{source}"
+        );
+        let code = code_only(&source);
+        assert!(
+            !code.contains("canWrite(m)"),
+            "A2L text became code:\n{source}"
+        );
+        assert_eq!(code.matches("on start").count(), 1, "got:\n{source}");
+        assert_compiles(&source, stem, None);
+    }
 }
 
 /// Builds a synthetic CCP A2L text with `count` measurements, all on one raster, so DAQ init codegen can be stress-tested

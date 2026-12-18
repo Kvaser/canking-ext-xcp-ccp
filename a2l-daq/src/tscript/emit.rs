@@ -2,7 +2,7 @@
 
 use super::inline_signals;
 use super::trigger::{TriggerSignal, condition_expression, latch_block, latch_variables};
-use super::{DaqInit, MessageRef, SignalHook, TScriptConfig};
+use super::{DaqInit, MessageRef, SignalHook, TScriptConfig, comment_text};
 use protocol_core::protocol::BytePattern;
 use std::collections::HashSet;
 use std::fmt::Write as FmtWrite;
@@ -49,7 +49,7 @@ fn header_comment(config: &TScriptConfig, standalone: bool) -> String {
     if !config.traceability.is_empty() {
         out.push_str("\n--- Generated from ---\n");
         for line in &config.traceability {
-            let _ = writeln!(out, "{line}");
+            let _ = writeln!(out, "{}", comment_text(line));
         }
     }
     out.push_str(&behaviour_lines(config));
@@ -278,7 +278,7 @@ fn daq_functions_block(config: &TScriptConfig, init: &DaqInit) -> String {
             out,
             "    case {i}:  /* [{}] {} */",
             cmd.phase.tag(),
-            cmd.label
+            comment_text(&cmd.label)
         );
         out.push_str("        {\n");
         let _ = writeln!(
@@ -301,7 +301,7 @@ fn daq_functions_block(config: &TScriptConfig, init: &DaqInit) -> String {
             let _ = writeln!(
                 out,
                 "    if (state == {i}) {{ return 1; }}  /* {} */",
-                cmd.label
+                comment_text(&cmd.label)
             );
         }
         out.push_str("    return 0;\n");
@@ -318,7 +318,7 @@ fn daq_functions_block(config: &TScriptConfig, init: &DaqInit) -> String {
                 cmd.bytes.len(),
                 byte_literals(&cmd.bytes),
                 cmd.phase.tag(),
-                cmd.label
+                comment_text(&cmd.label)
             );
             let _ = writeln!(out, "    send(id, stopData{i});");
         }

@@ -199,7 +199,8 @@ pub fn create_dbc_file(
     }
 
     let prov = traceability_lines(source_name, project, daq_lists, protocol);
-    let _ = writeln!(out, "\nCM_ \"{}\";", prov.join("\n").replace('"', "'"));
+    let prov: Vec<String> = prov.iter().map(|line| dbc_string(line)).collect();
+    let _ = writeln!(out, "\nCM_ \"{}\";", prov.join("\n"));
 
     if !sig_valtypes.is_empty() {
         out.push('\n');
@@ -296,7 +297,7 @@ fn format_val_table(can_id: u32, name: &str, cm: &CompuMethod) -> String {
             pairs,
             " {} \"{}\"",
             format_dbc_number(entry.lower),
-            entry.text
+            dbc_string(&entry.text)
         );
     }
     if pairs.is_empty() {
@@ -336,12 +337,25 @@ pub fn sanitize_name(name: &str) -> String {
     out
 }
 
+/// `text` made safe to write inside a DBC `"..."` string, make sure it does not affect the rest of the DBC file
+fn dbc_string(text: &str) -> String {
+    text.chars()
+        .map(|c| match c {
+            '"' => '\'',
+            '\\' => '/',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect()
+}
+
 /// Replaces characters not valid in a DBC unit with underscores, and replaces some Unicode symbols with ASCII equivalents.
 fn sanitize_unit(unit: &str) -> String {
     let mut out = String::with_capacity(unit.len());
     for c in unit.chars() {
         match c {
             '"' => out.push('\''),
+            '\\' => out.push('/'),
             '\u{03BC}' => out.push('µ'),
             '\u{2103}' => out.push_str("°C"),
             '\u{2109}' => out.push_str("°F"),
@@ -471,6 +485,11 @@ mod tests {
             dbc.contains("SIG_VALTYPE_ 1110 FloatSignal : 1;"),
             "got:\n{dbc}"
         );
+    }
+
+    #[test]
+    fn a2l_text_cannot_end_a_dbc_string() {
+        assert_eq!(dbc_string("a\" ;\nBO_ 1 X: 8 Y\\"), "a' ; BO_ 1 X: 8 Y/");
     }
 
     #[test]

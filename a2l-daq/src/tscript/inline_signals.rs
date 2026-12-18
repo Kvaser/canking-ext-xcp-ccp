@@ -209,7 +209,7 @@ pub fn decoder_functions(decoders: &[SignalDecoder]) -> String {
 /// One decoder function.
 fn decoder_function(d: &SignalDecoder) -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "/* {} */", decoder_comment(d));
+    let _ = writeln!(out, "/* {} */", super::comment_text(&decoder_comment(d)));
     let _ = writeln!(out, "float sig_{}(const byte data[]) {{", d.ident);
 
     let (signed, masked, shift) = match d.dtype {

@@ -308,6 +308,21 @@ pub fn stop_can_id_conflict(
     }
 }
 
+/// `text` made safe to write inside a `/* */` comment.
+fn comment_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev = ' ';
+    for c in text.chars() {
+        let c = if c.is_control() { ' ' } else { c };
+        if matches!((prev, c), ('*', '/') | ('/', '*')) {
+            out.push(' ');
+        }
+        out.push(c);
+        prev = c;
+    }
+    out
+}
+
 /// Every decoder in `a` and `b`, once each.
 pub fn merge_decoders(mut a: Vec<SignalDecoder>, b: Vec<SignalDecoder>) -> Vec<SignalDecoder> {
     for d in b {
